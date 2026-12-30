@@ -408,7 +408,7 @@ removeScrapeBtn.addEventListener('click', (e) => {
 // Handle Select File
 function handleFileSelection(file) {
     if (!file.name.endsWith('.csv')) {
-        alert('Format error: Please choose a valid CSV file.');
+        setIngestStatus('Format error: please choose a valid CSV file.');
         return;
     }
     
@@ -427,7 +427,7 @@ function handleFileSelection(file) {
         parsedCSVRows = rawRows.filter(r => r.length > 0 && r.some(cell => cell.trim() !== ""));
         
         if (parsedCSVRows.length < 2) {
-            alert('Dataset error: CSV must contain a header and at least 1 record.');
+            setIngestStatus('Dataset error: CSV must contain a header and at least one record.');
             resetIngestState();
             return;
         }
@@ -437,7 +437,7 @@ function handleFileSelection(file) {
         const msgIdx = headers.indexOf('log_message');
         
         if (srcIdx === -1 || msgIdx === -1) {
-            alert("Header error: CSV must contain 'source' and 'log_message' columns.");
+            setIngestStatus("Header error: CSV must contain 'source' and 'log_message' columns.");
             resetIngestState();
             return;
         }
@@ -516,6 +516,14 @@ function resetIngestState() {
     rcaEmptyText.textContent = "Please upload a log dataset in the Ingestion module first to enable diagnosis.";
     rcaReport.style.display = 'none';
     rcaLoaderView.style.display = 'none';
+    // Hide anomaly strip and all section cards
+    const strip = document.getElementById('rcaAnomalyStrip');
+    if (strip) strip.style.display = 'none';
+    ['rcaSecSummary','rcaSecAnomalies','rcaSecRca','rcaSecRemediation',
+     'rcaSecSeverity'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+    });
     
     if (loaderInterval) clearInterval(loaderInterval);
     
@@ -527,7 +535,7 @@ function resetIngestState() {
 function runWebScraperIngest() {
     const url = scrapeUrlInput.value.trim();
     if (!url) {
-        alert("Please enter a valid webpage URL.");
+        setIngestStatus('Please enter a valid webpage URL.');
         return;
     }
     
@@ -603,7 +611,7 @@ function runWebScraperIngest() {
     })
     .catch(err => {
         console.error(err);
-        alert(`Scraper Failure: ${err.message}`);
+        setIngestStatus(`Scraper failed: ${err.message}`);
         clearInterval(loaderInterval);
         resetIngestState();
     });
@@ -709,7 +717,7 @@ function runIngestClassification() {
     })
     .catch(err => {
         console.error(err);
-        alert(`Classification Failure: ${err.message}`);
+        setIngestStatus(`Classification failed: ${err.message}`);
         clearInterval(loaderInterval);
         resetIngestState();
     });
@@ -1097,54 +1105,88 @@ function showIncidentDetails(item) {
 // --- Module 3: AI Root Cause Analysis ---
 runRcaBtn.addEventListener('click', executeAiRcaAnalysis);
 
+// New DOM references for the redesigned RCA layout
+const rcaAnomalyStrip     = document.getElementById('rcaAnomalyStrip');
+const rcaAnomalyCount     = document.getElementById('rcaAnomalyCount');
+const rcaAnomalyPreview   = document.getElementById('rcaAnomalyPreview');
+const rcaAnomalyTableBody = document.getElementById('rcaAnomalyTableBody');
+
 function executeAiRcaAnalysis() {
-    // Gather anomalies (warnings, errors, criticals)
+    // Gather anomalies — include every label that is not a plain informational event.
+    // Passes: Security Alert, Workflow Error, Deprecation Warning, and any error/warn/fail/crit/fatal/block/escalat/abort label.
+    // Excludes: System Notification, HTTP Status, plain OK/Info/Debug labels.
     const anomalies = incidentLogs.filter(item => {
         const s = item.severity.toLowerCase();
-        return s.includes('warn') || s.includes('err') || s.includes('crit') || s.includes('fail') || s.includes('fatal');
+        return s.includes('warn')      ||
+               s.includes('err')       ||
+               s.includes('crit')      ||
+               s.includes('fail')      ||
+               s.includes('fatal')     ||
+               s.includes('alert')     ||
+               s.includes('block')     ||
+               s.includes('escalat')   ||
+               s.includes('abort')     ||
+               s.includes('deprecat')  ||
+               s.includes('workflow')  ||
+               s.includes('security');
     });
-    
+
     if (anomalies.length === 0) {
-        alert("RCA Error: No Warning or Error anomalies are present in the current dataset to diagnose.");
+        setRcaStatus('No anomalies found in the current dataset to diagnose.');
         return;
     }
-    
-    rcaEmptyState.style.display = 'none';
-    rcaReport.style.display = 'none';
-    rcaLoaderView.style.display = 'flex';
+
+    // Reset state
+    setRcaStatus('');
+    rcaEmptyState.style.display   = 'none';
+    rcaReport.style.display       = 'none';
+    rcaLoaderView.style.display   = 'flex';
     runRcaBtn.classList.add('btn-disabled');
     runRcaBtn.disabled = true;
-    
-    // Compile log logs text
+
+    // Hide all section cards
+    ['rcaSecSummary','rcaSecAnomalies','rcaSecRca',
+     'rcaSecRemediation','rcaSecSeverity'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+    });
+
+    // Build anomaly context strip + detected anomalies table
+    _buildAnomalyContext(anomalies);
+
+    // Format log strings for the API payload
     const anomalyLogs = anomalies.map(a => `[${a.source}] [${a.severity}] ${a.message}`);
-    
+
     fetch('/analyze/', {
         method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ logs: anomalyLogs })
     })
     .then(async res => {
         if (!res.ok) {
             const err = await res.json();
-            throw new Error(err.detail || 'Failed to complete AI diagnosis.');
+            throw new Error(err.detail || 'AI diagnosis request failed.');
         }
         return res.json();
     })
     .then(data => {
-        const htmlReport = renderMarkdownToHtml(data.diagnosis);
-        
         rcaLoaderView.style.display = 'none';
-        rcaReport.innerHTML = htmlReport;
+
+        if (!data.diagnosis || data.diagnosis.trim() === '') {
+            setRcaStatus('The AI returned an empty response. Try again.');
+            rcaEmptyState.style.display = 'flex';
+            return;
+        }
+
+        _renderDiagnosis(data.diagnosis, anomalies);
+
         rcaReport.style.display = 'block';
-        
         runRcaBtn.classList.remove('btn-disabled');
         runRcaBtn.disabled = false;
     })
     .catch(err => {
-        console.error(err);
-        alert(`Diagnosis Error: ${err.message}`);
+        console.error('[RCA]', err);
+        setRcaStatus('Diagnosis could not be completed. Check server logs.');
         rcaLoaderView.style.display = 'none';
         rcaEmptyState.style.display = 'flex';
         runRcaBtn.classList.remove('btn-disabled');
@@ -1152,71 +1194,270 @@ function executeAiRcaAnalysis() {
     });
 }
 
-// Custom Markdown to HTML client-side compilation
-function renderMarkdownToHtml(md) {
-    if (!md) return "";
-    let html = md;
-    
-    // Escape HTML characters to protect script layout injection
-    html = html
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
-    
-    // Headings (H3, H2, H1)
-    html = html.replace(/^### (.*$)/gim, '<h3>$1</h3>');
-    html = html.replace(/^## (.*$)/gim, '<h2>$1</h2>');
-    html = html.replace(/^# (.*$)/gim, '<h1>$1</h1>');
-    
-    // Bold styles
-    html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-    
-    // Fenced inline code tags
-    html = html.replace(/`(.*?)`/g, '<code>$1</code>');
-    
-    // Lists formatting (Contiguous bullet items parsing)
-    const lines = html.split('\n');
-    let finalHtml = '';
-    let inList = false;
-    
-    for (let line of lines) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-            if (!inList) {
-                finalHtml += '<ul>';
-                inList = true;
-            }
-            finalHtml += `<li>${trimmed.substring(2)}</li>`;
-        } else if (/^\d+\.\s+(.*$)/.test(trimmed)) {
-            const listContent = trimmed.replace(/^\d+\.\s+/, '');
-            if (!inList) {
-                finalHtml += '<ol>';
-                inList = true;
-            }
-            finalHtml += `<li>${listContent}</li>`;
+// Build the anomaly context strip (chips) and the detected anomalies table
+function _buildAnomalyContext(anomalies) {
+    if (rcaAnomalyStrip) {
+        rcaAnomalyCount.textContent = anomalies.length + '\u00a0records';
+        rcaAnomalyPreview.innerHTML = '';
+        const sources = [...new Set(anomalies.map(a => a.source))].slice(0, 8);
+        sources.forEach(src => {
+            const chip = document.createElement('span');
+            chip.className = 'rca-anomaly-chip';
+            chip.title     = src;
+            chip.textContent = src;
+            rcaAnomalyPreview.appendChild(chip);
+        });
+        rcaAnomalyStrip.style.display = 'flex';
+    }
+
+    if (rcaAnomalyTableBody) {
+        rcaAnomalyTableBody.innerHTML = '';
+        anomalies.forEach(item => {
+            const tr = document.createElement('tr');
+            const severityClass = getBadgeClass(item.severity);
+            tr.innerHTML = `
+                <td style="font-weight:600;white-space:nowrap;">${_esc(item.source)}</td>
+                <td>${_esc(item.message)}</td>
+                <td><span class="badge ${severityClass}">${_esc(item.severity)}</span></td>
+                <td><span class="badge ${_severityBadge(item.severity)}">${_severityLabel(item.severity)}</span></td>
+            `;
+            rcaAnomalyTableBody.appendChild(tr);
+        });
+    }
+}
+
+function _severityLabel(sev) {
+    const s = sev.toLowerCase();
+    if (s.includes('crit') || s.includes('fatal') || s.includes('block')) return 'Critical';
+    if (s.includes('err')  || s.includes('fail')  || s.includes('abort')) return 'High';
+    if (s.includes('warn') || s.includes('alert')  || s.includes('escalat') ||
+        s.includes('security') || s.includes('deprecat')) return 'Medium';
+    return 'Low';
+}
+
+function _severityBadge(sev) {
+    const s = sev.toLowerCase();
+    if (s.includes('crit') || s.includes('fatal') || s.includes('block')) return 'badge-critical';
+    if (s.includes('err')  || s.includes('fail')  || s.includes('abort')) return 'badge-error';
+    if (s.includes('warn') || s.includes('alert')  || s.includes('escalat') ||
+        s.includes('security') || s.includes('deprecat')) return 'badge-warning';
+    return 'badge-info';
+}
+
+// Escape HTML for safe text insertion
+function _esc(str) {
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+// Fix common encoding artifacts that arrive in the JSON response.
+// The model outputs proper Unicode; artifacts appear when the terminal or
+// an intermediate layer re-encodes UTF-8 bytes as Windows-1252 characters.
+function _fixEncoding(text) {
+    if (!text) return '';
+    // Replace the most common mojibake sequences with the correct Unicode characters.
+    // Pattern: UTF-8 two-byte sequence misread as two cp1252 chars.
+    return text
+        // en-dash U+2013
+        .replace(/\u00e2\u0080\u0093/g, '\u2013')
+        .replace(/â€"/g, '\u2013')
+        // em-dash U+2014
+        .replace(/\u00e2\u0080\u0094/g, '\u2014')
+        .replace(/â€"/g, '\u2014')
+        // left single quote U+2018
+        .replace(/\u00e2\u0080\u0098/g, '\u2018')
+        .replace(/â€˜/g, '\u2018')
+        // right single quote / apostrophe U+2019
+        .replace(/\u00e2\u0080\u0099/g, '\u2019')
+        .replace(/â€™/g, '\u2019')
+        // left double quote U+201C
+        .replace(/\u00e2\u0080\u009c/g, '\u201C')
+        .replace(/â€œ/g, '\u201C')
+        // right double quote U+201D
+        .replace(/\u00e2\u0080\u009d/g, '\u201D')
+        .replace(/â€/g, '\u201D')
+        // narrow no-break space U+202F
+        .replace(/\u00e2\u0080\u00af/g, '\u202F')
+        .replace(/â€¯/g, '\u202F')
+        // non-breaking hyphen U+2011
+        .replace(/\u00e2\u0080\u0091/g, '\u2011')
+        // bullet U+2022
+        .replace(/\u00e2\u0080\u00a2/g, '\u2022')
+        // euro sign U+20AC
+        .replace(/\u00e2\u0082\u00ac/g, '\u20AC')
+        // horizontal ellipsis U+2026
+        .replace(/\u00e2\u0080\u00a6/g, '\u2026')
+        .replace(/â€¦/g, '\u2026');
+}
+
+// Render diagnosis markdown into the structured section cards
+function _renderDiagnosis(rawMarkdown, anomalies) {
+    // Fix encoding artifacts before parsing
+    const md = _fixEncoding(rawMarkdown);
+
+    // Configure marked: GFM on, line-breaks OFF inside tables
+    if (typeof marked !== 'undefined') {
+        marked.use({
+            gfm: true,
+            breaks: false,   // Keep false — true breaks table cell parsing
+            headerIds: false,
+            mangle: false
+        });
+    }
+
+    // Split the markdown into named sections by ## headings only
+    const sections = _splitSections(md);
+
+    // Helper: render markdown to sanitised HTML
+    function toHtml(text) {
+        if (!text || !text.trim()) return '';
+        let html;
+        if (typeof marked !== 'undefined') {
+            html = marked.parse(text);
         } else {
-            if (inList) {
-                // Determine closing type
-                if (finalHtml.lastIndexOf('<ul>') > finalHtml.lastIndexOf('<ol>')) {
-                    finalHtml += '</ul>';
-                } else {
-                    finalHtml += '</ol>';
-                }
-                inList = false;
+            html = _basicMarkdown(text);
+        }
+        if (typeof DOMPurify !== 'undefined') {
+            html = DOMPurify.sanitize(html, {
+                ALLOWED_TAGS: ['h1','h2','h3','h4','p','ul','ol','li','strong','em',
+                               'code','pre','table','thead','tbody','tr','th','td',
+                               'blockquote','hr','br','span','div'],
+                ALLOWED_ATTR: ['class','style']
+            });
+        }
+        return html;
+    }
+
+    // Section 1 — Executive Summary
+    _fillSection('rcaSecSummary', 'rcaSecSummaryBody',
+        toHtml(sections.summary || sections.preamble));
+
+    // Section 2 — Detected Anomalies table (built from live data, not AI output)
+    const secAnomEl = document.getElementById('rcaSecAnomalies');
+    if (secAnomEl) secAnomEl.style.display = 'block';
+
+    // Section 3 — Probable Root Cause Analysis
+    _fillSection('rcaSecRca', 'rcaSecRcaBody', toHtml(sections.rootcause));
+
+    // Section 4 — Remediation Plan
+    _fillSection('rcaSecRemediation', 'rcaSecRemediationBody', toHtml(sections.remediation));
+
+    // Section 5 — Severity Assessment
+    _fillSection('rcaSecSeverity', 'rcaSecSeverityBody', toHtml(sections.severity));
+
+    // If none of the named sections were found, fall back to rendering the full markdown
+    // in the Summary card so something is always shown.
+    const hasContent = sections.summary || sections.rootcause ||
+                       sections.remediation || sections.severity;
+    if (!hasContent) {
+        _fillSection('rcaSecSummary', 'rcaSecSummaryBody', toHtml(md));
+    }
+}
+
+function _fillSection(sectionId, bodyId, html) {
+    if (!html || !html.trim()) return;
+    const section = document.getElementById(sectionId);
+    const body    = document.getElementById(bodyId);
+    if (section && body) {
+        body.innerHTML = html;
+        section.style.display = 'block';
+    }
+}
+
+// Split a markdown string into named sections.
+// Only top-level ## headings are used as section boundaries.
+// ### sub-headings (e.g. ### A. Immediate Actions) stay within their parent section.
+function _splitSections(md) {
+    const result = { preamble: '', summary: '', rootcause: '', remediation: '', severity: '' };
+    const lines  = md.split('\n');
+    let current  = 'preamble';
+    const buckets = { preamble: [], summary: [], rootcause: [], remediation: [], severity: [], other: [] };
+
+    for (const line of lines) {
+        // Only split on lines that are exactly ## headings (not ###, ####, etc.)
+        const h2match = line.match(/^##\s+(.*)/);
+        if (h2match) {
+            const heading = h2match[1].replace(/^\d+\.\s*/, '').toLowerCase().trim();
+            if (/executive summary|overview|cluster summary/.test(heading)) {
+                current = 'summary';
+            } else if (/root cause|probable cause|diagnosis/.test(heading)) {
+                current = 'rootcause';
+            } else if (/remediation|remedial|fix|resolution|corrective|action plan|step/.test(heading)) {
+                current = 'remediation';
+            } else if (/severity|criticality|impact|assessment/.test(heading)) {
+                current = 'severity';
+            } else {
+                // Unknown ## heading — append to previous bucket so content is not lost
             }
-            finalHtml += trimmed !== '' ? `<p>${trimmed}</p>` : '';
+        }
+        (buckets[current] || buckets.other).push(line);
+    }
+
+    result.preamble    = buckets.preamble.join('\n').trim();
+    result.summary     = buckets.summary.join('\n').trim();
+    result.rootcause   = buckets.rootcause.join('\n').trim();
+    result.remediation = buckets.remediation.join('\n').trim();
+    result.severity    = buckets.severity.join('\n').trim();
+    return result;
+}
+
+// Minimal fallback renderer if marked CDN fails to load
+function _basicMarkdown(text) {
+    let h = text
+        .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    h = h.replace(/^### (.*$)/gim, '<h3>$1</h3>');
+    h = h.replace(/^## (.*$)/gim,  '<h2>$1</h2>');
+    h = h.replace(/^# (.*$)/gim,   '<h1>$1</h1>');
+    h = h.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+    h = h.replace(/\*(.*?)\*/g,     '<em>$1</em>');
+    h = h.replace(/`(.*?)`/g,       '<code>$1</code>');
+    h = h.replace(/^---+$/gim,      '<hr>');
+    // Render pipe-table rows as a simple <table> instead of raw text
+    const tableLines = [];
+    const outputLines = [];
+    let inTable = false;
+    for (const ln of h.split('\n')) {
+        const t = ln.trim();
+        if (/^\|.+\|$/.test(t)) {
+            if (!inTable) { tableLines.push('<table class="rca-fb-table">'); inTable = true; }
+            const cells = t.replace(/^\||\|$/g,'').split('|');
+            const isSep = cells.every(c => /^[-:\s]+$/.test(c));
+            if (!isSep) {
+                tableLines.push('<tr>' + cells.map(c => `<td>${c.trim()}</td>`).join('') + '</tr>');
+            }
+        } else {
+            if (inTable) { tableLines.push('</table>'); inTable = false; outputLines.push(tableLines.join('')); tableLines.length = 0; }
+            outputLines.push(t);
         }
     }
-    
-    if (inList) {
-        if (finalHtml.lastIndexOf('<ul>') > finalHtml.lastIndexOf('<ol>')) {
-            finalHtml += '</ul>';
+    if (inTable) { tableLines.push('</table>'); outputLines.push(tableLines.join('')); }
+    h = outputLines.join('\n');
+    // Lists
+    const lines2 = h.split('\n');
+    let out = '', inUl = false, inOl = false;
+    for (const ln of lines2) {
+        const t = ln.trim();
+        if (/^[-*] /.test(t)) {
+            if (inOl) { out += '</ol>'; inOl = false; }
+            if (!inUl) { out += '<ul>'; inUl = true; }
+            out += `<li>${t.slice(2)}</li>`;
+        } else if (/^\d+\. /.test(t)) {
+            if (inUl) { out += '</ul>'; inUl = false; }
+            if (!inOl) { out += '<ol>'; inOl = true; }
+            out += `<li>${t.replace(/^\d+\. /,'')}</li>`;
         } else {
-            finalHtml += '</ol>';
+            if (inUl) { out += '</ul>'; inUl = false; }
+            if (inOl) { out += '</ol>'; inOl = false; }
+            if (t && !t.startsWith('<')) out += `<p>${t}</p>`;
+            else out += t || '';
         }
     }
-    
-    return finalHtml;
+    if (inUl) out += '</ul>';
+    if (inOl) out += '</ol>';
+    return out;
 }
 
 
@@ -1229,7 +1470,7 @@ downloadBtn.addEventListener('click', () => {
         }
         
         if (!blobToDownload) {
-            alert("No classified CSV data available to download.");
+            setEmailStatus('No classified CSV available to download.');
             return;
         }
         
@@ -1249,62 +1490,41 @@ downloadBtn.addEventListener('click', () => {
             document.body.removeChild(a);
         }, 150);
     } catch (err) {
-        alert("Download failed: " + err.message);
+        setEmailStatus('Download failed. Check browser console.');
     }
 });
 
-// --- Toast notification helper (non-blocking) ---
-function showToast(message, type) {
-    // Remove any existing toast
-    const existing = document.getElementById('appToast');
-    if (existing) existing.remove();
+// --- Inline status helpers (plain text, no banners, no pop-ups) ---
 
-    const toast = document.createElement('div');
-    toast.id = 'appToast';
-    toast.textContent = message;
-    const bgColor = type === 'success' ? '#22c55e' : type === 'error' ? '#ef4444' : '#3b82f6';
-    Object.assign(toast.style, {
-        position: 'fixed', bottom: '28px', right: '28px', zIndex: '99999',
-        background: bgColor, color: '#fff', padding: '12px 22px',
-        borderRadius: '10px', fontSize: '13px', fontWeight: '600',
-        boxShadow: '0 6px 24px rgba(0,0,0,0.18)', opacity: '0',
-        transform: 'translateY(12px)', transition: 'opacity 0.3s, transform 0.3s',
-        maxWidth: '380px', lineHeight: '1.4'
-    });
-    document.body.appendChild(toast);
+// Small neutral text near the email button
+function setEmailStatus(message) {
+    const statusEl = document.getElementById('emailStatusText');
+    if (statusEl) statusEl.textContent = message;
+}
 
-    // Animate in
-    requestAnimationFrame(() => {
-        toast.style.opacity = '1';
-        toast.style.transform = 'translateY(0)';
-    });
+// Small neutral text in the ingest preview card
+function setIngestStatus(message) {
+    const statusEl = document.getElementById('ingestStatusText');
+    if (statusEl) statusEl.textContent = message;
+}
 
-    // Auto-dismiss after 4 seconds
-    setTimeout(() => {
-        toast.style.opacity = '0';
-        toast.style.transform = 'translateY(12px)';
-        setTimeout(() => toast.remove(), 350);
-    }, 4000);
+// Small neutral text in the RCA card, below the Generate button
+function setRcaStatus(message) {
+    const statusEl = document.getElementById('rcaStatusText');
+    if (statusEl) statusEl.textContent = message;
 }
 
 emailReportBtn.addEventListener('click', () => {
     if (!classifiedCSVText) {
-        showToast('Please classify logs first before sending.', 'error');
+        setEmailStatus('No classification data. Upload and classify logs first.');
         return;
     }
 
     // Prevent double-click
     if (emailReportBtn.disabled) return;
 
-    // Retrieve logged-in email from local storage session
-    const sessionStr = localStorage.getItem('zoho_session');
-    let email = 'yashc2605@gmail.com'; // Default fallback
-    if (sessionStr) {
-        try {
-            const session = JSON.parse(sessionStr);
-            if (session.email) email = session.email;
-        } catch (e) { /* ignore parse errors */ }
-    }
+    // Clear any previous status
+    setEmailStatus('');
 
     // Save original button content and show spinner
     const originalHTML = emailReportBtn.innerHTML;
@@ -1314,17 +1534,69 @@ emailReportBtn.addEventListener('click', () => {
     emailReportBtn.style.pointerEvents = 'none';
 
     const origName = selectedFile ? selectedFile.name.substring(0, selectedFile.name.lastIndexOf('.')) : 'logs';
+
+    // Build detailed log summary and entries for the email body
+    const logsForEmail = (incidentLogs && incidentLogs.length > 0)
+        ? incidentLogs
+        : (classifiedCSVRows && classifiedCSVRows.length > 1
+            ? (() => {
+                const hdrs = classifiedCSVRows[0].map(h => h.trim());
+                const sIdx = hdrs.indexOf('source');
+                const mIdx = hdrs.indexOf('log_message');
+                const lIdx = hdrs.indexOf('target_label');
+                return classifiedCSVRows.slice(1).map((r, i) => ({
+                    index: i + 1,
+                    source: r[sIdx]?.trim() || 'Unknown',
+                    message: r[mIdx]?.trim() || '',
+                    severity: r[lIdx]?.trim() || 'Unclassified'
+                }));
+            })()
+            : []);
+
+    const categoryCounts = {};
+    logsForEmail.forEach(item => {
+        const cat = item.severity || 'Unclassified';
+        categoryCounts[cat] = (categoryCounts[cat] || 0) + 1;
+    });
+
+    const summaryLines = Object.entries(categoryCounts)
+        .map(([cat, count]) => `  - ${cat}: ${count}`)
+        .join('\n');
+
+    const maxBodyLogs = 100;
+    const detailLines = logsForEmail.slice(0, maxBodyLogs)
+        .map(item => `${item.index}. [${item.severity}] (${item.source}) ${item.message}`)
+        .join('\n');
+    const truncationNote = logsForEmail.length > maxBodyLogs
+        ? `\n... Showing first ${maxBodyLogs} of ${logsForEmail.length} logs. See the attached CSV for the complete dataset.\n`
+        : '';
+
+    const emailBody = [
+        `Hello,`,
+        ``,
+        `Please find below and attached the incident log classification report for "${origName}.csv".`,
+        ``,
+        `=== Classification Summary (Total Logs: ${logsForEmail.length}) ===`,
+        summaryLines || '  No log records found.',
+        ``,
+        `=== Classified Log Details ===`,
+        detailLines || '  No log details available.',
+        truncationNote,
+        `Best regards,`,
+        `SmartLog AI — Log Classification Console`
+    ].join('\n');
+
     const payload = {
-        email: email,
-        subject: `Zoho CRM Log Console — Classification report: ${origName}.csv`,
-        body: `Hello,\n\nPlease find attached the incident log classification and error diagnostics report for file "${origName}.csv" generated by Zoho CRM Log Console.\n\nSent automatically to authenticated user ${email}.\n\nBest regards,\nZoho CRM Log Console System`,
+        email: 'yashc2605@gmail.com',
+        subject: `SmartLog AI — Classification Report: ${origName}.csv (${logsForEmail.length} logs)`,
+        body: emailBody,
         attachment_name: `${origName}_report.csv`,
         attachment_content: classifiedCSVText
     };
 
-    // Use AbortController to set a 15-second hard timeout
+    // Use AbortController to set a 25-second hard timeout
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 15000);
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
 
     fetch('/send-report-email/', {
         method: 'POST',
@@ -1338,12 +1610,23 @@ emailReportBtn.addEventListener('click', () => {
         return res.json();
     })
     .then(data => {
-        showToast(data.message || `Report sent to ${email}!`, 'success');
+        if (data.status === 'success') {
+            setEmailStatus('Report sent.');
+        } else {
+            // Log the detail to console only; show a plain neutral message in the UI
+            console.warn('[Email]', data.message);
+            setEmailStatus('Could not send. Check server logs.');
+        }
     })
     .catch(err => {
         clearTimeout(timeoutId);
-        const msg = err.name === 'AbortError' ? 'Request timed out. Server may still be sending.' : `Failed: ${err.message}`;
-        showToast(msg, 'error');
+        if (err.name === 'AbortError') {
+            console.warn('[Email] Request timed out.');
+            setEmailStatus('Request timed out.');
+        } else {
+            console.warn('[Email]', err.message);
+            setEmailStatus('Send failed. Check server logs.');
+        }
     })
     .finally(() => {
         emailReportBtn.innerHTML = originalHTML;
@@ -1638,7 +1921,7 @@ function loadHistoricalFile(filename) {
         runIngestClassification();
     })
     .catch(err => {
-        alert(err.message);
+        setIngestStatus(`Failed to load historical file: ${err.message}`);
         resetIngestState();
     });
 }

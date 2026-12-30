@@ -136,6 +136,13 @@ ENV/
 env.bak/
 venv.bak/
 
+# SmartLog AI — runtime outputs (never commit credentials or generated data)
+resources/history/
+resources/output.csv
+output.csv
+groq_test.txt
+*.pyc
+
 # Spyder project settings
 .spyderproject
 .spyproject

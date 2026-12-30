@@ -5,9 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SmartLog AI Dashboard</title>
     <meta name="description" content="Enterprise curated monitoring with AI.">
-    <link rel="stylesheet" href="/static/style.css?v=25">
+    <link rel="stylesheet" href="/static/style.css?v=26">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Markdown renderer + sanitiser for RCA output -->
+    <script src="https://cdn.jsdelivr.net/npm/marked@9.1.6/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.6/dist/purify.min.js"></script>
 </head>
 <body>
     <div class="app-wrapper" id="appContainer">
@@ -365,6 +368,7 @@
                                 <div class="spinner"></div>
                                 <div id="ingestLoaderStatus" class="loader-status">Processing dataset...</div>
                             </div>
+                            <p id="ingestStatusText" style="font-size:12px;color:var(--text-muted);margin:4px 0 0 0;min-height:16px;"></p>
 
                             <div id="ingestTableWrapper" class="table-container" style="display: none; max-height: 330px; overflow-y: auto;">
                                 <table id="ingestTable" class="crm-table">
@@ -381,9 +385,10 @@
                                         <div style="font-size: 11px; color: #166534;">Target labels added successfully.</div>
                                     </div>
                                 </div>
-                                <div style="display: flex; gap: 8px;">
+                                <div style="display: flex; gap: 8px; align-items: center;">
                                     <button id="downloadBtn" class="btn btn-primary">📥 Download CSV</button>
                                     <button id="emailReportBtn" class="btn btn-secondary" style="border: 1px solid var(--border-main);">📧 Send to Mail</button>
+                                    <span id="emailStatusText" style="font-size:12px;color:var(--text-muted);margin-left:4px;"></span>
                                 </div>
                             </div>
                         </div>
@@ -489,21 +494,106 @@
                 </section>
 
                 <section id="root-cause" class="view-section">
-                    <div class="card" style="min-height: 400px;">
-                        <h3 class="card-title" style="margin-bottom: 16px;">AI Root Cause Diagnosis (RCA)</h3>
-                        <button id="runRcaBtn" class="btn btn-primary" style="margin-bottom: 24px;" disabled>🧠 Generate AI Diagnosis</button>
-                        
+                    <div class="card rca-card">
+
+                        <!-- Header row -->
+                        <div class="rca-header">
+                            <div>
+                                <h3 class="card-title" style="margin-bottom:4px;">AI Root Cause Diagnosis</h3>
+                                <p style="font-size:12px;color:var(--text-muted);margin:0;">Powered by Groq LLM · Analysis grounded in uploaded log evidence</p>
+                            </div>
+                            <button id="runRcaBtn" class="btn btn-primary rca-run-btn" disabled>
+                                🧠 Generate AI Diagnosis
+                            </button>
+                        </div>
+
+                        <!-- Inline status (errors, warnings) -->
+                        <p id="rcaStatusText" class="rca-status-text"></p>
+
+                        <!-- Empty / waiting state -->
                         <div id="rcaEmptyState" class="empty-state">
                             <div class="empty-state-icon">🤖</div>
                             <p id="rcaEmptyText">Please upload a log dataset in the Ingestion module first to enable diagnosis.</p>
                         </div>
-                        
-                        <div id="rcaLoaderView" class="loader-overlay" style="display: none; padding: 40px;">
+
+                        <!-- Loading state -->
+                        <div id="rcaLoaderView" class="loader-overlay" style="display:none; padding:48px;">
                             <div class="spinner"></div>
-                            <div class="loader-status" style="margin-top: 16px; color: var(--text-muted); font-weight: 500;">Synthesizing AI diagnosis context. This may take up to 20 seconds...</div>
+                            <div class="loader-status" style="margin-top:16px;color:var(--text-muted);font-weight:500;">
+                                Analysing anomalies with Groq LLM — this may take up to 30 seconds…
+                            </div>
                         </div>
 
-                        <div id="rcaReport" class="rca-report" style="display: none; line-height: 1.6; padding: 16px; border: 1px solid var(--border-main); border-radius: var(--radius-md); background-color: var(--bg-main);"></div>
+                        <!-- Anomaly context strip (populated before submission) -->
+                        <div id="rcaAnomalyStrip" style="display:none;" class="rca-anomaly-strip">
+                            <span class="rca-strip-label">📋 Anomalies submitted for analysis:</span>
+                            <span id="rcaAnomalyCount" class="badge badge-warning">0</span>
+                            <div id="rcaAnomalyPreview" class="rca-anomaly-preview"></div>
+                        </div>
+
+                        <!-- Diagnosis output -->
+                        <div id="rcaReport" style="display:none;" class="rca-report-wrapper">
+
+                            <!-- Section 1: Executive Summary -->
+                            <div class="rca-section" id="rcaSecSummary" style="display:none;">
+                                <div class="rca-section-header">
+                                    <span class="rca-section-icon">📋</span>
+                                    <h4 class="rca-section-title">Executive Summary</h4>
+                                </div>
+                                <div id="rcaSecSummaryBody" class="rca-section-body rca-prose"></div>
+                            </div>
+
+                            <!-- Section 2: Detected Anomalies table -->
+                            <div class="rca-section" id="rcaSecAnomalies" style="display:none;">
+                                <div class="rca-section-header">
+                                    <span class="rca-section-icon">⚠️</span>
+                                    <h4 class="rca-section-title">Detected Anomalies</h4>
+                                </div>
+                                <div class="rca-section-body">
+                                    <div class="table-container" style="max-height:280px;overflow-y:auto;">
+                                        <table class="crm-table rca-anomaly-table">
+                                            <thead>
+                                                <tr>
+                                                    <th style="width:140px;">Log Source</th>
+                                                    <th>Log Message</th>
+                                                    <th style="width:160px;">Category</th>
+                                                    <th style="width:90px;">Severity</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody id="rcaAnomalyTableBody"></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Section 3: Root Cause Analysis -->
+                            <div class="rca-section" id="rcaSecRca" style="display:none;">
+                                <div class="rca-section-header">
+                                    <span class="rca-section-icon">🔍</span>
+                                    <h4 class="rca-section-title">Probable Root Cause Analysis</h4>
+                                </div>
+                                <div id="rcaSecRcaBody" class="rca-section-body rca-prose"></div>
+                            </div>
+
+                            <!-- Section 4: Remediation Plan -->
+                            <div class="rca-section" id="rcaSecRemediation" style="display:none;">
+                                <div class="rca-section-header">
+                                    <span class="rca-section-icon">🛠️</span>
+                                    <h4 class="rca-section-title">Step-by-Step Remediation Plan</h4>
+                                </div>
+                                <div id="rcaSecRemediationBody" class="rca-section-body rca-prose"></div>
+                            </div>
+
+                            <!-- Section 5: Severity Assessment -->
+                            <div class="rca-section" id="rcaSecSeverity" style="display:none;">
+                                <div class="rca-section-header">
+                                    <span class="rca-section-icon">📊</span>
+                                    <h4 class="rca-section-title">Severity &amp; Criticality Assessment</h4>
+                                </div>
+                                <div id="rcaSecSeverityBody" class="rca-section-body rca-prose"></div>
+                            </div>
+
+                        </div><!-- /rcaReport -->
                     </div>
                 </section>
 

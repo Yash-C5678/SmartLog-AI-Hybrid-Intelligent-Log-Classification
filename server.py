@@ -810,33 +810,67 @@ async def analyze_errors(request: AnalysisRequest):
     unique_logs = list(set(request.logs))[:25]
     logs_summary = "\n".join([f"- {log}" for log in unique_logs])
     
-    prompt = f"""You are an elite Site Reliability Engineer (SRE).
-Analyze the following cluster of system log errors/warnings, identify the likely root cause(s), and provide clear, actionable remediation steps.
+    prompt = f"""You are an expert Site Reliability Engineer performing a Root Cause Analysis (RCA).
 
-Here is the log data:
+You will be given a list of log records. Each record is formatted as:
+  [Source] [ClassificationLabel] Log message
+
+The ClassificationLabel was assigned by an automated classifier and may not always match the operational significance of the event.
+For example, a routine login event labelled "Security Alert" should be noted as a possible misclassification and treated as low-priority unless the message text itself suggests a threat.
+
+Your task is to analyse ONLY the information present in these records. You must not invent or assume any technical details that are not explicitly stated in the logs.
+
+STRICT RULES:
+1. Address EVERY record supplied. Do not silently omit any log entry.
+2. Every root-cause hypothesis must cite the specific log entry it is based on (quote the key phrase from the message).
+3. If the message text does not support a threat interpretation despite the label, state that explicitly.
+4. If the logs do not contain sufficient evidence for a conclusion, state: "Cannot be conclusively determined from the available log evidence."
+5. Do NOT invent database table names, file paths, shell commands, configuration keys, service names, API endpoints, or infrastructure components that are not mentioned in the logs.
+6. Do NOT fabricate confidence scores or severity values. Derive severity from the log classification labels and message content only.
+7. Mark inferred explanations clearly as: "(Hypothesis — not confirmed by log evidence)"
+8. When recommending remediation steps, give general guidance if the logs do not support specific instructions.
+
+LOG RECORDS TO ANALYSE ({len(unique_logs)} records):
 {logs_summary}
 
-Please structure your response in clear, professional Markdown format. Include these specific sections:
-1. ### Executive Summary
-   A 2-3 sentence overview explaining what is failing and the high-level impact.
-2. ### Probable Root Cause Analysis
-   Analyze why these errors are occurring, highlighting specific sources or components.
-3. ### Step-by-Step Remediation Plan
-   Numbered, actionable instructions to resolve the problems (e.g., config changes, code adjustments, system restarts).
-4. ### Severity & Criticality Assessment
-   Rate the overall issue severity (Low, Medium, High, Critical) and justify the rating.
+Respond in well-structured Markdown using EXACTLY these section headings (do not add extra ## headings):
+
+## 1. Executive Summary
+2–3 sentences. Summarise what is failing and what can be inferred from these specific records. No speculation beyond the evidence.
+
+## 2. Probable Root Cause Analysis
+Use a Markdown table with these columns: Issue | Observed (quote log key phrase) | Probable Cause | Supporting Evidence | Classification Note
+Include one row for every distinct issue observed across ALL submitted records.
+If multiple records share the same root cause, group them in one row.
+In the "Classification Note" column, flag any record where the classifier label appears inconsistent with the message content.
+
+## 3. Step-by-Step Remediation Plan
+Group into exactly these three sub-sections using ### headings:
+### A. Immediate Actions (0–2 hours)
+### B. Short-Term Fixes (2–24 hours)
+### C. Long-Term Improvements
+Use numbered steps under each sub-section. Only recommend steps warranted by the log evidence.
+
+## 4. Severity & Criticality Assessment
+Use a Markdown table with columns: Dimension | Rating | Rationale
+Base ratings only on the log classifications and message content.
+End with one sentence: the single most important action to take right now.
 """
     try:
-        from processor_llm import groq
-        chat_completion = groq.chat.completions.create(
+        from processor_llm import client as groq_client, GROQ_MODEL
+        chat_completion = groq_client.chat.completions.create(
             messages=[{"role": "user", "content": prompt}],
-            model="llama-3.3-70b-versatile",
+            model=GROQ_MODEL,
             temperature=0.3
         )
         diagnosis = chat_completion.choices[0].message.content
         return {"diagnosis": diagnosis}
+    except ImportError as e:
+        print(f"[RCA] Import error loading processor_llm: {e}")
+        raise HTTPException(status_code=500, detail="AI diagnosis module failed to load. Check server logs.")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        print(f"[RCA] Groq API error: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=500, detail="AI diagnosis could not be completed. Check server logs.")
 
 
 @app.post("/classify/")
@@ -1077,54 +1111,99 @@ async def get_realtime_metrics():
 
 @app.post("/send-report-email/")
 def send_report_email(request: EmailRequest):
-    # Simulated dispatch logged to server console
-    print("\n" + "📧" * 30)
-    print(f"SIMULATED EMAIL DISPATCH TO: {request.email}")
-    print(f"Subject: {request.subject}")
-    print(f"Body:\n{request.body}")
-    if request.attachment_name:
-        print(f"Attached: {request.attachment_name} ({len(request.attachment_content)} characters)")
-    print("📧" * 30 + "\n")
-    
-    # Optional Real SMTP sending if env variables exist or defaults are set
-    import os
-    smtp_server = os.getenv("SMTP_SERVER", "smtp.gmail.com")
-    smtp_port = int(os.getenv("SMTP_PORT", "465"))
-    smtp_user = os.getenv("SMTP_USER", "yashc2605@gmail.com")
-    smtp_pass = os.getenv("SMTP_PASSWORD", "YashC@5678")
-    
-    if smtp_user and smtp_pass:
-        try:
-            import smtplib
-            from email.mime.multipart import MIMEMultipart
-            from email.mime.text import MIMEText
-            from email.mime.base import MIMEBase
-            from email import encoders
-            
-            msg = MIMEMultipart()
-            msg['From'] = smtp_user
-            msg['To'] = request.email
-            msg['Subject'] = request.subject
-            msg.attach(MIMEText(request.body, 'plain'))
-            
-            if request.attachment_content:
-                part = MIMEBase('application', 'octet-stream')
-                part.set_payload(request.attachment_content.encode('utf-8'))
-                encoders.encode_base64(part)
-                part.add_header('Content-Disposition', f"attachment; filename= {request.attachment_name}")
-                msg.attach(part)
-                
-            # Connect to server via secure SSL (with 10s timeout to prevent freezing)
-            server = smtplib.SMTP_SSL(smtp_server, smtp_port, timeout=10.0)
-            server.login(smtp_user, smtp_pass)
-            server.sendmail(smtp_user, request.email, msg.as_string())
-            server.quit()
-            return {"status": "success", "message": f"Real email successfully sent via Gmail SMTP to {request.email}!"}
-        except Exception as e:
-            print(f"SMTP Secure Send Error: {str(e)}")
-            return {"status": "partial_success", "message": f"Simulated dispatch successful. Real Gmail SMTP failed: {str(e)}"}
-            
-    return {"status": "success", "message": f"Simulated report email successfully dispatched to {request.email}."}
+    import ssl
+    import smtplib
+    from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
+    from email.mime.base import MIMEBase
+    from email import encoders
+    from dotenv import load_dotenv
+
+    load_dotenv(override=True)
+
+    # Load SMTP credentials from environment — never from request or hardcoded values
+    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_username = os.getenv("SMTP_USERNAME", "").strip()
+    smtp_from = os.getenv("SMTP_FROM_EMAIL", smtp_username).strip()
+    smtp_to = os.getenv("SMTP_TO_EMAIL", "").strip()
+    smtp_pass = os.getenv("SMTP_PASSWORD", "").replace(" ", "").strip()
+
+    # Validate credentials are present before attempting connection
+    if not smtp_username or not smtp_pass:
+        print("[SMTP] Cannot send: SMTP_USERNAME or SMTP_PASSWORD is not configured in .env.")
+        return {
+            "status": "error",
+            "message": "Email credentials are not configured. Set SMTP_USERNAME and SMTP_PASSWORD in .env."
+        }
+
+    if not smtp_to:
+        print("[SMTP] Cannot send: SMTP_TO_EMAIL is not configured in .env.")
+        return {
+            "status": "error",
+            "message": "Recipient address is not configured. Set SMTP_TO_EMAIL in .env."
+        }
+
+    # The receiver is always the address from SMTP_TO_EMAIL in the environment.
+    # The `request.email` field is ignored for the recipient to prevent open relay misuse.
+    try:
+        msg = MIMEMultipart()
+        msg['From'] = smtp_from
+        msg['To'] = smtp_to
+        msg['Subject'] = request.subject
+        msg.attach(MIMEText(request.body, 'plain', 'utf-8'))
+
+        if request.attachment_content:
+            part = MIMEBase('application', 'octet-stream')
+            part.set_payload(request.attachment_content.encode('utf-8'))
+            encoders.encode_base64(part)
+            part.add_header(
+                'Content-Disposition',
+                f'attachment; filename="{request.attachment_name or "report.csv"}"'
+            )
+            msg.attach(part)
+
+        context = ssl.create_default_context()
+
+        # Always use STARTTLS on port 587 as required
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=20) as server:
+            server.ehlo()
+            server.starttls(context=context)
+            server.ehlo()
+            server.login(smtp_username, smtp_pass)
+            server.sendmail(smtp_from, smtp_to, msg.as_string())
+
+        print(f"[SMTP] Report email sent successfully from {smtp_from} to {smtp_to}.")
+        return {"status": "success", "message": f"Report sent to {smtp_to}."}
+
+    except smtplib.SMTPAuthenticationError:
+        # Log the technical detail server-side only; return a generic message to the client
+        print(
+            "[SMTP] Authentication failed. Verify that SMTP_USERNAME is correct and "
+            "SMTP_PASSWORD is a valid 16-character Google App Password."
+        )
+        return {
+            "status": "error",
+            "message": "Authentication failed. Check SMTP credentials in .env."
+        }
+    except smtplib.SMTPServerDisconnected:
+        print("[SMTP] Server disconnected unexpectedly during send.")
+        return {
+            "status": "error",
+            "message": "SMTP connection was lost. Check your network and SMTP settings."
+        }
+    except (smtplib.SMTPConnectError, OSError) as e:
+        print(f"[SMTP] Connection error: {type(e).__name__}")
+        return {
+            "status": "error",
+            "message": "Could not connect to the mail server. Check SMTP_HOST and SMTP_PORT in .env."
+        }
+    except Exception as e:
+        print(f"[SMTP] Unexpected error while sending email: {type(e).__name__}: {e}")
+        return {
+            "status": "error",
+            "message": "Email could not be sent. Check server logs for details."
+        }
 
 @app.get("/api/latest-output/")
 async def get_latest_output():

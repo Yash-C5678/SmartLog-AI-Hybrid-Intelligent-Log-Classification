@@ -1150,3 +1150,289 @@ body {
 .cal-event.check-date {
     background-color: #1a73e8; /* Google Blue */
 }
+
+/* ============================
+   AI ROOT CAUSE ANALYSIS
+   ============================ */
+
+.rca-card {
+    min-height: 420px;
+}
+
+/* Header row: title left, button right */
+.rca-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+}
+
+.rca-run-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+/* Inline status text */
+.rca-status-text {
+    font-size: 12px;
+    color: var(--text-muted);
+    min-height: 16px;
+    margin-bottom: 8px;
+}
+
+/* Anomaly context strip */
+.rca-anomaly-strip {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    background: #f8fafc;
+    border: 1px solid var(--border-main);
+    border-radius: var(--radius-md);
+    padding: 10px 14px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+}
+
+.rca-strip-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    white-space: nowrap;
+    margin-top: 2px;
+}
+
+.rca-anomaly-preview {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    flex: 1;
+}
+
+.rca-anomaly-chip {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    background: rgba(16, 76, 199, 0.08);
+    color: var(--smartlog-primary);
+    border: 1px solid rgba(16, 76, 199, 0.2);
+    font-weight: 500;
+    white-space: nowrap;
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Report wrapper */
+.rca-report-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+/* Individual section card */
+.rca-section {
+    border: 1px solid var(--border-main);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: #fff;
+    box-shadow: var(--shadow-xs);
+}
+
+.rca-section-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 16px;
+    background: #f8fafc;
+    border-bottom: 1px solid var(--border-main);
+}
+
+.rca-section-icon {
+    font-size: 15px;
+    line-height: 1;
+}
+
+.rca-section-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin: 0;
+    font-family: var(--font-heading);
+}
+
+.rca-section-body {
+    padding: 14px 18px;
+}
+
+/* Anomaly table inside RCA */
+.rca-anomaly-table td {
+    font-size: 12px;
+    vertical-align: top;
+}
+
+.rca-anomaly-table td:nth-child(2) {
+    font-family: 'SF Mono', 'Consolas', monospace;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    max-width: 340px;
+    word-break: break-word;
+}
+
+/* ---- Prose rendering (marked.js output) ---- */
+.rca-prose {
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--text-secondary);
+}
+
+.rca-prose h1,
+.rca-prose h2 {
+    font-family: var(--font-heading);
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin: 18px 0 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border-light);
+}
+
+.rca-prose h3 {
+    font-family: var(--font-heading);
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin: 14px 0 6px;
+}
+
+.rca-prose h4 {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin: 10px 0 4px;
+}
+
+.rca-prose p {
+    margin: 0 0 10px;
+}
+
+.rca-prose p:last-child {
+    margin-bottom: 0;
+}
+
+.rca-prose ul,
+.rca-prose ol {
+    margin: 6px 0 10px 20px;
+    padding: 0;
+}
+
+.rca-prose li {
+    margin-bottom: 4px;
+}
+
+.rca-prose li > ul,
+.rca-prose li > ol {
+    margin-top: 4px;
+    margin-bottom: 4px;
+}
+
+.rca-prose strong {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.rca-prose em {
+    font-style: italic;
+}
+
+.rca-prose code {
+    font-family: 'SF Mono', 'Consolas', 'Courier New', monospace;
+    font-size: 11.5px;
+    background: #f1f5f9;
+    padding: 1px 5px;
+    border-radius: 3px;
+    color: #c7254e;
+    border: 1px solid #e2e8f0;
+}
+
+.rca-prose pre {
+    background: #1e293b;
+    color: #e2e8f0;
+    padding: 12px 16px;
+    border-radius: var(--radius-md);
+    overflow-x: auto;
+    font-size: 12px;
+    line-height: 1.5;
+    margin: 10px 0;
+}
+
+.rca-prose pre code {
+    background: none;
+    border: none;
+    padding: 0;
+    color: inherit;
+    font-size: inherit;
+}
+
+.rca-prose hr {
+    border: none;
+    border-top: 1px solid var(--border-main);
+    margin: 14px 0;
+}
+
+/* Markdown tables rendered by marked */
+.rca-prose table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    margin: 10px 0 14px;
+    overflow-x: auto;
+    display: block;
+}
+
+.rca-prose thead th {
+    background: #f8fafc;
+    color: var(--text-secondary);
+    font-weight: 700;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    padding: 9px 12px;
+    border-bottom: 2px solid var(--border-main);
+    text-align: left;
+    white-space: nowrap;
+}
+
+.rca-prose tbody td {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border-light);
+    color: var(--text-secondary);
+    vertical-align: top;
+}
+
+.rca-prose tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.rca-prose tbody tr:hover td {
+    background: var(--bg-hover);
+}
+
+/* Blockquote (used for evidence citations) */
+.rca-prose blockquote {
+    border-left: 3px solid var(--smartlog-primary);
+    background: var(--smartlog-primary-light);
+    margin: 8px 0;
+    padding: 8px 14px;
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    color: var(--text-secondary);
+    font-style: italic;
+}
+
+/* Hypothesis / uncertainty callout */
+.rca-prose blockquote strong {
+    color: var(--smartlog-primary);
+}
